@@ -38,7 +38,7 @@ def after_node_entry(state:ImportGraphState)->str:
     if state.get('is_pdf_read_enabled',False):
         logger.info('传入文件地址为{},文件为pdf文件,跳转到node_pdf_to_md节点',state.get('local_file_path'))
         return 'node_pdf_to_md'
-    logger.info('传入文件地址为{},文件既不是md文件也不是pdf文件,无法解析,跳转到END节点',state.get('local_file_path'))
+    logger.warning('传入文件地址为{},文件既不是md文件也不是pdf文件,无法解析,跳转到END节点',state.get('local_file_path'))
     return END
 
 import_graph_builder.add_conditional_edges(

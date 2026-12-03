@@ -8,8 +8,8 @@ class ImportGraphState(TypedDict):
     # 输入的源文件地址
     local_file_path: str
     # 确定文件地址之后
-    md_path:str  # 明确的md文件地址/后续处理完图片的md文件地址
-    pdf_path:str
+    md_path:str|None  # 明确的md文件地址/后续处理完图片的md文件地址
+    pdf_path:str|None
 
     # 判断是否是pdf 或者 md
     is_pdf_read_enabled:bool
