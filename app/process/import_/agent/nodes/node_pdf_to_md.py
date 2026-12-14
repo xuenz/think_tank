@@ -21,7 +21,7 @@ def node_pdf_to_md(state: ImportGraphState) -> ImportGraphState:
 if __name__ == "__main__":
     logger.info("===== 开始 node_pdf_to_md 节点联调测试 =====")
 
-    test_pdf_path = os.path.join(PROJECT_ROOT, "doc", "HUAWEI MateBook B3-410&B3-510 用户手册-(03,zh-cn,Boh&Nbl,HUAWEI).pdf")
+    test_pdf_path = os.path.join(PROJECT_ROOT, "doc", "hak180使用说明书.pdf")
     test_state = create_custom_state(
         task_id="test_pdf2md_task_001",
         pdf_path=test_pdf_path,

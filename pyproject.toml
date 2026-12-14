@@ -35,9 +35,29 @@ dependencies = [
     "langchain-mcp-adapters>=0.2.2",
     "dashscope>=1.25.17",
     "pytest>=9.2.0",
+    "addict>=2.4.0",
 ]
+
 # 项目下配置环境变量(更推荐)
 [[tool.uv.index]]
 name = "tsinghua"
 url = "https://pypi.tuna.tsinghua.edu.cn/simple"
 default = true
+
+# 1. 声明 PyTorch 的 CUDA 专属源（explicit = true 表示只给下面显式指定的包使用，不影响其他包）
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+# 2. 指定 torch、torchvision、torchaudio 从上面的源安装
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cu128", marker = "sys_platform == 'win32' or sys_platform == 'linux'" },
+]
+torchvision = [
+    { index = "pytorch-cu128", marker = "sys_platform == 'win32' or sys_platform == 'linux'" },
+]
+torchaudio = [
+    { index = "pytorch-cu128", marker = "sys_platform == 'win32' or sys_platform == 'linux'" },
+]

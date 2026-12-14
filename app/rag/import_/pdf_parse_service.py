@@ -1,3 +1,4 @@
+import re
 from shutil import unpack_archive, rmtree
 import time
 from pathlib import Path
@@ -189,4 +190,5 @@ def parse_pdf_to_markdown(state: ImportGraphState) -> ImportGraphState:
     zip_url = upload_pdf_and_poll(pdf_path_obj)
     md_file_obj = download_zip_and_extract_md(zip_url, local_dir_obj, pdf_path_obj.stem)
     state['md_path'] = str(md_file_obj)
+    state['md_content'] = md_file_obj.read_text(encoding='utf-8')
     return state

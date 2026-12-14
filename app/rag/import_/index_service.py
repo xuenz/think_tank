@@ -1,5 +1,74 @@
-from app.process.import_.agent.state import ImportGraphState
+from pymilvus import DataType
 
+from app.process.import_.agent.state import ImportGraphState
+from app.infra.milvus.VectorStore import milvus_gateway
+from app.shared.runtime.logger import logger
+
+
+def prepare_milvus_collection():
+    milvus_client = milvus_gateway.milvus_client
+
+    # 创建schema
+    milvus_schema = milvus_client.create_schema(
+        auto_id = True,
+        enable_dynamic_field=True,
+    )
+
+    milvus_schema.add_field(field_name='pk',datatype=DataType.INT64,is_primary=True)
+    milvus_schema.add_field(field_name='file_title',datatype=DataType.VARCHAR,max_length=512,nullable=True)
+    milvus_schema.add_field(field_name='item_name',datatype=DataType.VARCHAR,max_length=512,nullable=True)
+    milvus_schema.add_field(field_name='title',datatype=DataType.VARCHAR,max_length=512,nullable=True)
+    milvus_schema.add_field(field_name='part',datatype=DataType.VARCHAR,max_length=512,nullable=True)
+    milvus_schema.add_field(field_name='content',datatype=DataType.VARCHAR,max_length=8192,nullable=True)
+    milvus_schema.add_field(field_name='dense_vector',datatype=DataType.FLOAT16_VECTOR,dim=1024)
+    milvus_schema.add_field(field_name='sparse_vector',datatype=DataType.SPARSE_FLOAT_VECTOR)
+
+    # 建立索引
+    index_params = milvus_client.prepare_index_params()
+    index_params.add_index(
+        field_name='dense_vector',
+        index_name='dense_index',
+        index_type='HNSW',
+        metric_type="IP",
+        params={
+            "M":64,
+            "efConstruction":100,
+        }
+    )
+    index_params.add_index(
+        field_name='sparse_vector',
+        index_name='sparse_index',
+        index_type='SPARSE_INVERTED_INDEX',
+        metric_type="IP",
+        params={
+            "inverted_index_algo":"DAAT_MAXSCORE"
+        }
+    )
+
+    milvus_client.create_collection(
+        collection_name=milvus_gateway.chunk_collection_name,
+        schema=milvus_schema,
+        index_params=index_params
+    )
+
+    milvus_client.load_collection(collection_name=milvus_gateway.chunk_collection_name)
+
+def insert_chunks_into_collection(file_title,chunks):
+
+    # 如果 集合 中存在该file_title的chunk块 先删除
+    milvus_client = milvus_gateway.milvus_client
+    milvus_client.delete(
+        collection_name=milvus_gateway.chunk_collection_name,
+        filter=f"file_title == '{file_title}'"
+    )
+
+
+    res = milvus_client.insert(
+        collection_name=milvus_gateway.chunk_collection_name,
+        data=chunks
+    )
+
+    logger.info(f"成功向集合{milvus_gateway.chunk_collection_name}中添加{res['insert_count']}条数据,主键列表为:{res["ids"]}")
 
 def index_chunks(state: ImportGraphState) -> ImportGraphState:
     """
@@ -9,4 +78,9 @@ def index_chunks(state: ImportGraphState) -> ImportGraphState:
     3. 批量插入新的 chunks
     4. 回写 chunk_id 等入库结果
     """
+    chunks = state['embeddings_content']
+    file_title = state["file_title"]
+    prepare_milvus_collection()
+    insert_chunks_into_collection(file_title,chunks)
+
     return state
