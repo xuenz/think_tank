@@ -2,7 +2,7 @@
 工具模块，负责提供 embedding 相关的辅助能力。
 """
 from pymilvus.model.hybrid import BGEM3EmbeddingFunction
-
+import numpy as np
 from app.shared.config.embedding_config import embedding_config
 from app.shared.runtime.logger import logger
 
@@ -74,6 +74,8 @@ def generate_embeddings(texts: list[str]) -> dict[str, list]:
         # 加载BGE-M3模型单例
         model = get_bge_m3_ef()
         # 模型编码生成向量，返回dense（稠密向量）+sparse（CSR格式稀疏向量）
+        # 稠密向量 维度低 信息密度高,负责语义匹配
+        # 稀疏向量根据总词表生成一个01向量,保留细节,负责精确的关键词匹配
         embeddings = model.encode_documents(texts)
         logger.debug(f"模型编码完成，开始解析稀疏向量格式，共{len(texts)}条")
 
@@ -107,7 +109,7 @@ def generate_embeddings(texts: list[str]) -> dict[str, list]:
         result = {
             # embeddings["dense"] = [[1稠密向量],[2稠密向量],[...]  -> 1024]
             # embeddings["sparse"] = [[1稀疏向量],[2稠密向量],[...]  -> 1024]
-            "dense": [emb.tolist() for emb in embeddings["dense"]],  # 嵌套列表，与输入文本一一对应
+            "dense": np.array([emb.tolist() for emb in embeddings["dense"]],dtype=np.float16),  # 嵌套列表，与输入文本一一对应
             "sparse": processed_sparse  # 字典列表，模型已做L2归一化
         }
         logger.success(f"{len(texts)}条文本向量生成完成，格式已适配工业级使用")
