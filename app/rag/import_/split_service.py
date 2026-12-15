@@ -243,7 +243,7 @@ def refine_split_or_merge_chunks(chunks:list[dict[str,Any]]) -> list[dict[str,An
         if "parent_title" not in chunk:
             chunk['parent_title'] = chunk['title']
         if "part" not in chunk:
-            chunk['part'] = 1
+            chunk['part'] = '1'
     return refine_chunks
 
 # 数据备份

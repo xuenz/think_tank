@@ -27,10 +27,10 @@ def resolve_input_file(state: ImportGraphState) -> ImportGraphState:
         state['pdf_path'] = None
         state['is_pdf_read_enabled'] = False
     elif local_file_path.lower().endswith('.pdf'):
-        state['md_path'] = local_file_path
-        state['is_md_read_enabled'] = True
-        state['pdf_path'] = None
-        state['is_pdf_read_enabled'] = False
+        state['md_path'] = None
+        state['is_md_read_enabled'] = False
+        state['pdf_path'] = local_file_path
+        state['is_pdf_read_enabled'] = True
     else:
         state['md_path'] = None
         state['is_md_read_enabled'] = False
