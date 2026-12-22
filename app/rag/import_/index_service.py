@@ -39,7 +39,7 @@ def prepare_milvus_chunks_collection():
         field_name='dense_vector',
         index_name='dense_index',
         index_type='HNSW',
-        metric_type="IP",
+        metric_type="COSINE",
         params={
             "M":64,
             "efConstruction":100,

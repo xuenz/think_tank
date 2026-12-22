@@ -24,7 +24,7 @@ def validate_chunks_and_title(state:ImportGraphState):
 
 
 def call_model_recognition_item_name(chunks,file_title) -> str:
-    llm = model_providers.llm_model("qwen3.8-flash")
+    llm = model_providers.llm_model()
     context = ""
     for chunk in chunks[:5]:
         parent_title = chunk.get('title')
