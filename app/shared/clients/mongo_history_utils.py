@@ -109,6 +109,7 @@ def save_chat_message(
         rewritten_query: str = "",
         item_names: list[str] | None = None,
         image_urls: list[str] | None = None,
+        candidate_items: list[str] | None = None,
         message_id: str | None = None
 ) -> str:
     """
@@ -120,6 +121,7 @@ def save_chat_message(
     :param rewritten_query: 重写后的查询语句（可选，用于检索增强等场景，默认空字符串）
     :param item_names: 关联的商品名称列表（可选，支持多商品，默认None）
     :param image_urls: 关联的图片URL列表（可选，默认None）
+    :param candidate_items: 反问确认阶段待用户选择的候选商品名称列表（可选，默认None）
     :param message_id: 记录主键ID（可选，有值则更新，无值则新增）
     :return: 插入/更新的记录唯一标识（新增返回ObjectId字符串，更新返回传入的message_id）
     """
@@ -134,6 +136,7 @@ def save_chat_message(
         "rewritten_query": rewritten_query or "",  # 重写查询，空值处理为空字符串
         "item_names": item_names,  # 关联商品名称列表
         "image_urls": image_urls,  # 关联图片URL列表
+        "candidate_items": candidate_items or [],  # 待确认候选商品名称列表
         "ts": ts  # 时间戳，排序和时间筛选维度
     }
 
@@ -207,6 +210,8 @@ def get_recent_messages(session_id: str, limit: int = 10) -> list[dict[str, Any]
         cursor = mongo_tool.chat_message.find(query).sort("ts", -1).limit(limit)
         # 将游标转为列表，触发实际数据库查询，获取所有符合条件的文档
         messages = list(cursor)
+        # 翻转为按时间正序（从旧到新），与docstring及LLM上下文顺序保持一致
+        messages.reverse()
         # 返回查询结果列表
         return messages
     except Exception as e:

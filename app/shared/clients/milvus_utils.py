@@ -7,13 +7,17 @@ from app.shared.runtime.logger import logger
 
 # 全局Milvus客户端实例，实现单例复用
 _milvus_client: MilvusClient | None = None
+DEFAULT_MILVUS_TIMEOUT_SECONDS = 10.0
 
 
-def get_milvus_client() -> MilvusClient | None:
+def get_milvus_client(timeout: float = DEFAULT_MILVUS_TIMEOUT_SECONDS) -> MilvusClient:
     """
     Milvus客户端单例获取方法
     实现客户端连接复用，避免重复创建连接消耗资源
-    :return: MilvusClient实例，连接失败返回None
+    :param timeout: 连接与请求超时时间（秒），避免服务端不可用时永久阻塞
+    :return: MilvusClient实例
+    :raises ValueError: 缺少 MILVUS_URL 配置时抛出
+    :raises Exception: 连接 Milvus 失败或超时时直接向上抛出，避免吞异常
     """
     try:
         global _milvus_client
@@ -23,14 +27,14 @@ def get_milvus_client() -> MilvusClient | None:
             # 校验Milvus连接地址配置
             if not milvus_uri:
                 logger.error("Milvus客户端连接失败：缺少MILVUS_URL环境变量配置")
-                return None
-            # 初始化Milvus客户端
-            _milvus_client = MilvusClient(uri=milvus_uri)
-            logger.info("Milvus客户端连接成功")
+                raise ValueError("Milvus客户端连接失败：缺少MILVUS_URL环境变量配置")
+            # 初始化Milvus客户端（显式设置timeout，防止服务不可达时无限挂起）
+            _milvus_client = MilvusClient(uri=milvus_uri, timeout=timeout)
+            logger.info(f"Milvus客户端连接成功（timeout={timeout}s）")
         return _milvus_client
     except Exception as e:
         logger.error(f"Milvus客户端连接异常：{str(e)}", exc_info=True)
-        return None
+        raise
 
 
 def create_hybrid_search_requests(dense_vector, sparse_vector, dense_params=None, sparse_params=None, expr=None,

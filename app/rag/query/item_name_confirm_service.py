@@ -37,7 +37,10 @@ def get_validate_history_message(session_id: str) -> list:
     if not history_messages:
         logger.debug(f"当前没有历史聊天记录,直接用问题进行item_name识别")
         return []
-    validated_message = [message for message in history_messages if message.get("item_names")]
+    validated_message = [
+        message for message in history_messages
+        if message.get("item_names") or message.get("candidate_items")
+    ]
     return validated_message
 
 
@@ -50,14 +53,21 @@ class Answer(BaseModel):
 def extract_item_name_and_rewrite_query(original_query: str, validated_message: list[dict]) -> dict[str, Any]:
     history_text = ""
     for i, message in enumerate(validated_message, 1):
-        item_names = message['item_names']
-        role = message['role']
-        text = message['text']
-        rewritten_query = message['rewritten_query']
+        item_names = message.get("item_names") or []
+        candidate_items = message.get("candidate_items") or []
+        role = message.get("role", "")
+        text = message.get("text", "")
+        rewritten_query = message.get("rewritten_query", "")
         if role == 'user':
-            history_text += f"角色为{role},问题关联的item为{str(item_names)},原始问题为{text},问题重写后为{rewritten_query}\n"
+            if item_names:
+                history_text += f"角色为{role},问题关联的item为{str(item_names)},原始问题为{text},问题重写后为{rewritten_query}\n"
+            elif candidate_items:
+                history_text += f"角色为{role},问题待确认的候选item为{str(candidate_items)},原始问题为{text},问题重写后为{rewritten_query}\n"
         else:
-            history_text += f"角色为{role},本次是关于问题:{rewritten_query[:100]}...的回答,回答为:{text},关联实体为:{item_names}\n"
+            if item_names:
+                history_text += f"角色为{role},本次是关于问题:{rewritten_query[:100]}...的回答,回答为:{text},关联实体为:{item_names}\n"
+            elif candidate_items:
+                history_text += f"角色为{role},本次为反问确认,待确认候选实体为:{candidate_items},内容为:{text},对应问题改写为:{rewritten_query[:100]}\n"
     if not history_text:
         history_text = "无有效的聊天记录"
     combined_prompts = load_prompt("rewritten_query_and_itemnames", history_text=history_text, query=original_query)
@@ -133,6 +143,15 @@ def select_item_names(items_dict) -> dict[str, list]:
     }
 
 
+def _flatten_optional_items(optional_list: list[list[str]]) -> list[str]:
+    flattened: list[str] = []
+    for group in optional_list:
+        for item in group:
+            if item and item not in flattened:
+                flattened.append(item)
+    return flattened
+
+
 @step_log("modify_state_by_dict")
 def modify_state_by_dict(rewritten_query: str, selected_item_name: dict[str, list], state: QueryGraphState):
     confirmed_list: list[str] = selected_item_name.get("confirmed_list", [])
@@ -141,16 +160,21 @@ def modify_state_by_dict(rewritten_query: str, selected_item_name: dict[str, lis
     if confirmed_list:
         state["rewritten_query"] = rewritten_query
         state["item_names"] = confirmed_list
+        state["candidate_items"] = []
         logger.info(
             f"confirmed_list确认的列表有数据,直接确定item_names:{confirmed_list},rewritten_query:{rewritten_query}")
         return
     # 不确定
     if optional_list:
-        answer = f"本次提问没有明确关联的主体,查出可能为:{optional_list},请你确认,再次提问!"
+        candidate_items = _flatten_optional_items(optional_list)
+        state["rewritten_query"] = rewritten_query
+        state["candidate_items"] = candidate_items
+        answer = f"本次提问没有明确关联的主体,查出可能为:{candidate_items},请你确认,再次提问!"
         state["answer"] = answer
-        logger.info(f"optional_list可选的列表有数据!本次提问没有明确关联主体，查出可能为:{optional_list}")
+        logger.info(f"optional_list可选的列表有数据!本次提问没有明确关联主体，查出可能为:{candidate_items}")
         return
     # 完全不确定
+    state["candidate_items"] = []
     answer = f"本次提问没有任何可选的关联主体,请你确认,再次提问!"
     state["answer"] = answer
     logger.info(f"confirmed_list/optional_list列表没有数据!本次提问没有任何可选主体")
@@ -185,8 +209,9 @@ def confirm_item_name(state: QueryGraphState) -> QueryGraphState:
         role="user",
         text=state.get("original_query"),
         rewritten_query=state.get("rewritten_query"),
-        item_names=state.get("item_names"),
-        image_urls=[]
+        item_names=state.get("item_names", []),
+        image_urls=[],
+        candidate_items=state.get("candidate_items", [])
     )
 
     return state

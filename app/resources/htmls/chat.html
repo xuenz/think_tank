@@ -671,10 +671,9 @@
         const data = await res.json();
         const items = Array.isArray(data.items) ? data.items : [];
         if(items.length === 0) return;
-        // 保留首条欢迎消息，其余先清空再渲染历史
+        // 保留首条欢迎消息，其余先清空再渲染历史（后端已按时间正序返回）
         const nodes = Array.from(chatEl.querySelectorAll('.msg'));
         for(let i=1;i<nodes.length;i++) nodes[i].remove();
-        items.reverse()
         for(const item of items){
           if(item.role === 'user'){
             addUserMsgWithTime(item.text || '', item.ts);

@@ -3,6 +3,7 @@ from pymilvus import DataType, MilvusClient, has_collection
 from app.process.import_.agent.state import ImportGraphState
 from app.infra.milvus.VectorStore import milvus_gateway
 from app.shared.runtime.logger import logger
+from app.shared.utils.escape_milvus_string_utils import escape_milvus_string
 
 
 def prepare_milvus_chunks_collection():
@@ -72,9 +73,10 @@ def insert_chunks_into_collection(file_title,chunks):
 
     # 如果 集合 中存在该file_title的chunk块 先删除
     milvus_client = milvus_gateway.milvus_client
+    escaped_file_title = escape_milvus_string(file_title)
     milvus_client.delete(
         collection_name=milvus_gateway.chunk_collection_name,
-        filter=f"file_title == '{file_title}'"
+        filter=f'file_title == "{escaped_file_title}"'
     )
 
 

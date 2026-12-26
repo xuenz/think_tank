@@ -1,7 +1,7 @@
 from langchain_core.messages import HumanMessage
 from langchain_core.output_parsers import StrOutputParser
 import re
-from app.infra.model import model_providers
+from app.infra.model.model_providers import model_providers
 from app.process.query.agent.state import QueryGraphState
 from app.rag.query.config import SUPPORTED_IMAGE_EXTENSIONS, QUERY_HISTORY_LIMIT
 from app.shared.clients import save_chat_message, get_recent_messages
@@ -85,7 +85,7 @@ def create_model_prompt(reranked_docs: list[dict], session_id: str, query_item_n
 
 @step_log("call_model_create_answer")
 def call_model_create_answer(prompt: str, session_id: str, is_stream: bool):
-    llm = model_providers.get_llm_client()
+    llm = model_providers.llm_model()
     messages = [HumanMessage(content=prompt)]
     chains = llm | StrOutputParser()
     answer: str = ""
@@ -143,7 +143,8 @@ def generate_answer(state: QueryGraphState) -> QueryGraphState:
         text=state.get("answer"),
         rewritten_query=state.get("rewritten_query"),
         item_names=state.get("item_names", []),
-        image_urls=state.get("image_urls", [])
+        image_urls=state.get("image_urls", []),
+        candidate_items=state.get("candidate_items", [])
     )
     return state
 

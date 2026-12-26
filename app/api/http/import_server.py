@@ -71,7 +71,7 @@ async def upload_files_and_invoke_graph(files:list[UploadFile],task:BackgroundTa
     return UploadResponseSchema(
         code=200,
         message=f"文件{upload_file.filename}已经开始解析...",
-        task_ids=[]
+        task_ids=[task_id]
     )
 
 if __name__ == '__main__':

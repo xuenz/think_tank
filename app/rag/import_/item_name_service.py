@@ -8,6 +8,7 @@ from langchain_core.messages import HumanMessage
 from app.infra.model.model_providers import model_providers
 from app.process.import_.agent.state import ImportGraphState
 from app.shared.runtime.load_prompt import load_prompt
+from app.shared.utils.escape_milvus_string_utils import escape_milvus_string
 
 def validate_chunks_and_title(state:ImportGraphState):
     chunks = state.get('chunks',None)
@@ -112,10 +113,10 @@ def insert_into_milvus_collection(item_name,file_title):
     milvus_client = milvus_gateway.milvus_client
 
     # 先查看是否存在当前文件的item_name
+    escaped_file_title = escape_milvus_string(file_title)
     milvus_client.delete(
         collection_name=milvus_gateway.item_name_collection_name,
-        filter=f"file_title == '{file_title}'"
-        # 字符串必须要用''引用
+        filter=f'file_title == "{escaped_file_title}"'
     )
 
     res = milvus_client.insert(

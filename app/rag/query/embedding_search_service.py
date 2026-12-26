@@ -7,6 +7,7 @@ from app.process.query.agent.state import QueryGraphState
 from app.rag.query.config import HYBRID_SEARCH_LIMIT_NUMBER, HYBRID_SEARCH_RERANKER_WEIGHTS
 from app.shared.runtime.logger import logger, step_log
 from app.infra.milvus.VectorStore import milvus_gateway
+from app.shared.utils.escape_milvus_string_utils import escape_milvus_string
 
 
 @step_log("get_data_and_validate")
@@ -28,10 +29,11 @@ def chunks_retrival(rewritten_query: str, item_names: list[str]) -> list[dict[st
     embedding_dict = model_providers.generate_embeddings([rewritten_query])
     dense_vector = embedding_dict['dense'][0]
     sparse_vector = embedding_dict['sparse'][0]
+    escaped_items = ", ".join(f'"{escape_milvus_string(name)}"' for name in item_names)
     reqs: list[AnnSearchRequest] = milvus_gateway.create_requests(
         dense_vector,
         sparse_vector,
-        expr=f'item_name in {item_names}',
+        expr=f'item_name in [{escaped_items}]',
         limit=HYBRID_SEARCH_LIMIT_NUMBER * 2
     )
     chunks_retrival_result = milvus_gateway.hybrid_search(

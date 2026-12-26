@@ -17,6 +17,7 @@ class QueryGraphState(TypedDict):
     answer:str  # 最终生成的答案
 
     item_names:list[str]
+    candidate_items:list[str]
     rewritten_query:str
     history:list  # 历史对话记录
     is_stream:bool
@@ -36,6 +37,7 @@ query_graph_default_state: QueryGraphState = {
     "answer":"",
 
     "item_names":[],
+    "candidate_items":[],
     "rewritten_query":"",
     "history":[],
     "is_stream":False,

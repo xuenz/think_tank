@@ -1,7 +1,7 @@
 import json
 from typing import Any
 
-from fastapi import FastAPI, BackgroundTasks
+from fastapi import FastAPI, BackgroundTasks, HTTPException
 from fastapi.requests import Request
 from pathlib import Path
 from fastapi.responses import FileResponse, StreamingResponse
@@ -76,7 +76,13 @@ def invoke_query_graph(original_query:str,session_id:str,is_stream:bool)-> dict[
     except Exception as e:
         logger.exception(f"查询图执行过程中出现错误:{e}")
         update_task_status(session_id,TASK_STATUS_FAILED,is_stream)
-        push_to_session(session_id,SSEEvent.ERROR,{"error": f"查询图执行过程中出现错误:{e}"})
+        error_message = f"查询图执行过程中出现错误:{e}"
+        if is_stream:
+            push_to_session(session_id,SSEEvent.ERROR,{"error": error_message})
+        return {"answer": "", "image_urls": [], "error": error_message}
+    finally:
+        if is_stream:
+            push_to_session(session_id, SSEEvent.CLOSE, {})
 
 
 
@@ -99,12 +105,14 @@ def initial_query(request:QueryRequestSchema,tasks:BackgroundTasks):
         )
 
     result = invoke_query_graph(query,session_id,is_stream)
+    if result.get("error"):
+        raise HTTPException(status_code=500, detail=result["error"])
     return SyncQueryResponseSchema(
         message=f"{query}问题查询成功!",
         session_id=session_id,
         answer=result.get("answer",""),
         done_list=get_done_task_list(session_id),
-        image_urls=result.get("image_urls",[])
+        image_urls=result.get("image_urls") or []
     )
 # 查询聊天记录
 @app.get("/history/{session_id}")
