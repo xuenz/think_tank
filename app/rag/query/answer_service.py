@@ -6,7 +6,7 @@ from app.process.query.agent.state import QueryGraphState
 from app.rag.query.config import QUERY_HISTORY_LIMIT, RECALL_NODE_KEYS, SUPPORTED_IMAGE_EXTENSIONS
 from app.shared.clients import save_chat_message, get_recent_messages
 from app.shared.runtime.load_prompt import load_prompt
-from app.shared.utils.task_utils import add_done_task, add_running_task, push_to_session
+from app.shared.utils.task_utils import push_to_session
 from app.shared.utils.sse_utils import SSEEvent
 from app.shared.runtime.logger import logger, step_log
 

@@ -1,8 +1,7 @@
-import shutil
 import uuid
 from pathlib import Path
 
-from fastapi import FastAPI, UploadFile, File, BackgroundTasks, HTTPException
+from fastapi import FastAPI, UploadFile, BackgroundTasks, HTTPException
 from fastapi.responses import FileResponse
 from app.api.schema.import_schema import StatusResponseSchema, UploadResponseSchema
 from app.shared.runtime.logger import logger,PROJECT_ROOT

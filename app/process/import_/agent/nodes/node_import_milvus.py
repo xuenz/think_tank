@@ -1,7 +1,7 @@
 import numpy as np
 
 from app.shared.runtime.logger import node_log
-from app.shared.utils.task_utils import add_done_task, add_running_task, TASK_STATUS_COMPLETED, update_task_status
+from app.shared.utils.task_utils import add_done_task, add_running_task
 from app.process.import_.agent.state import ImportGraphState
 from app.rag.import_.index_service import index_chunks
 
@@ -21,7 +21,6 @@ def node_import_milvus(state: ImportGraphState) -> ImportGraphState:
 if __name__ == '__main__':
     # --- 单元测试 ---
     # 目的：验证 Milvus 导入节点的完整流程，包括连接、创建集合、清理旧数据和插入新数据。
-    import sys
     import os
     from dotenv import load_dotenv
 

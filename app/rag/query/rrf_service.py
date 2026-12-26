@@ -1,5 +1,5 @@
 from app.process.query.agent.state import QueryGraphState
-from app.rag.query.config import ITEM_NAME_OPTIONS_TOPK, RRF_FUSION_TOPK, RRF_K
+from app.rag.query.config import RRF_FUSION_TOPK, RRF_K
 from app.shared.runtime.logger import logger, step_log
 
 

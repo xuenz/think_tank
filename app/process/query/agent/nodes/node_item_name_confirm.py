@@ -1,4 +1,3 @@
-import json
 import sys
 
 from app.shared.runtime.logger import node_log

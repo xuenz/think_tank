@@ -1,4 +1,4 @@
-from pymilvus import DataType, MilvusClient, has_collection
+from pymilvus import DataType, MilvusClient
 
 from app.process.import_.agent.state import ImportGraphState
 from app.infra.milvus.VectorStore import milvus_gateway

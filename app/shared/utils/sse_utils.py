@@ -5,7 +5,7 @@ import json
 import queue
 import asyncio
 import time
-from typing import Dict, Any, Optional, AsyncGenerator
+from typing import Dict, Any, Optional
 from fastapi import Request
 
 

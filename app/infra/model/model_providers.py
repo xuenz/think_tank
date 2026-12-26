@@ -1,6 +1,5 @@
 from app.shared.model import generate_embeddings, get_reranker_model
 from app.shared.model.lm_utils import get_llm_client
-from app.infra.config.providers import InfraConfig
 
 
 class ModelProviders:

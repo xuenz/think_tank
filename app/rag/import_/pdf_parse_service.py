@@ -1,4 +1,3 @@
-import re
 from shutil import unpack_archive, rmtree
 import time
 from pathlib import Path

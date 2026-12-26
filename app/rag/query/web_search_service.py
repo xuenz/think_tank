@@ -6,7 +6,6 @@ from agents.mcp import MCPServerStreamableHttp
 from app.rag.query.config import HYBRID_SEARCH_LIMIT_NUMBER
 from app.shared.runtime.logger import logger, step_log
 from app.process.query.agent.state import QueryGraphState
-from langchain_mcp_adapters.client import MultiServerMCPClient
 from app.infra.config.providers import infra_config
 
 @step_log("get_data_and_validate")
