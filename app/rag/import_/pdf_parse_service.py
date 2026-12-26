@@ -5,11 +5,41 @@ from pathlib import Path
 
 import requests
 
-from app.rag.import_.config import PARSE_PDF_OUTPUT_DIR, MINERU_MODEL_VERSION, MINERU_DOWNLOAD_TIMEOUT_SECONDS, \
-    MINERU_POLL_INTERVAL_SECONDS, MINERU_POLL_TIMEOUT_SECONDS
+from app.rag.import_.config import (
+    MINERU_DOWNLOAD_TIMEOUT_SECONDS,
+    MINERU_MAX_RETRIES,
+    MINERU_MODEL_VERSION,
+    MINERU_POLL_INTERVAL_SECONDS,
+    MINERU_POLL_TIMEOUT_SECONDS,
+    MINERU_REQUEST_TIMEOUT_SECONDS,
+    MINERU_UPLOAD_TIMEOUT_SECONDS,
+    PARSE_PDF_OUTPUT_DIR,
+)
 from app.shared.runtime.logger import logger, PROJECT_ROOT, step_log
 from app.infra.config.providers import infra_config
 from app.process.import_.agent.state import ImportGraphState
+
+
+def _request_with_retry(func, *, op_name: str, max_retries: int = MINERU_MAX_RETRIES, base_delay: float = 1.0):
+    """对瞬态网络异常及 5xx 响应做有限次指数退避重试，4xx 直接失败。"""
+    last_error: Exception | None = None
+    for attempt in range(max_retries + 1):
+        try:
+            response = func()
+            if 500 <= response.status_code < 600 and attempt < max_retries:
+                delay = base_delay * (2 ** attempt)
+                logger.warning(f"{op_name} 返回 {response.status_code}，第 {attempt + 1}/{max_retries} 次重试（{delay:.1f}s 后）")
+                time.sleep(delay)
+                continue
+            return response
+        except requests.RequestException as e:
+            last_error = e
+            if attempt >= max_retries:
+                break
+            delay = base_delay * (2 ** attempt)
+            logger.warning(f"{op_name} 网络异常({e})，第 {attempt + 1}/{max_retries} 次重试（{delay:.1f}s 后）")
+            time.sleep(delay)
+    raise RuntimeError(f"{op_name} 在重试 {max_retries} 次后仍失败: {last_error}") from last_error
 
 
 @step_log("validate_data_and_paths")
@@ -46,14 +76,17 @@ def upload_pdf_and_poll(pdf_path_obj) -> str:
         "Authorization": f"Bearer {token}"
     }
     # 请求体
-    json = {
+    payload = {
         "files": [
             {"name": pdf_path_obj.name}
         ],
         "model_version": MINERU_MODEL_VERSION
     }
-    # 请求 文件上传地址
-    response = requests.post(url=url, headers=headers, json=json)
+    # 请求 文件上传地址（带超时与瞬态重试）
+    response = _request_with_retry(
+        lambda: requests.post(url=url, headers=headers, json=payload, timeout=MINERU_REQUEST_TIMEOUT_SECONDS),
+        op_name="MinerU申请上传地址",
+    )
 
     # 网络状态码检查
     status_code = response.status_code
@@ -68,19 +101,24 @@ def upload_pdf_and_poll(pdf_path_obj) -> str:
         logger.error(f"向MinerU请求文件上传地址时失败,业务状态错误:{code}")
         raise RuntimeError(f"向MinerU请求文件上传地址时失败,业务状态错误:{code}")
 
-    batch_id = json_dict.get('data', {}).get('batch_id')
+    data_dict = json_dict.get('data') or {}
+    batch_id = data_dict.get('batch_id')
     if not batch_id:
         logger.error(f"向MinerU请求文件上传地址返回的响应体中batch_id不存在")
         raise RuntimeError(f"向MinerU请求文件上传地址返回的响应体中batch_id不存在")
-    file_url = json_dict.get('data', {}).get('file_urls')[0]
-    if not file_url:
+    file_urls = data_dict.get('file_urls') or []
+    if not file_urls or not file_urls[0]:
         logger.error(f"向MinerU请求文件上传地址返回的响应体中file_url不存在")
         raise RuntimeError(f"向MinerU请求文件上传地址返回的响应体中file_url不存在")
-    # 向指定服务器上传文件
+    file_url = file_urls[0]
+    # 向指定服务器上传文件（带超时与瞬态重试）
     with requests.Session() as session:
         data = pdf_path_obj.read_bytes()
         session.trust_env = False
-        upload_response = session.put(url=file_url, data=data)
+        upload_response = _request_with_retry(
+            lambda: session.put(url=file_url, data=data, timeout=MINERU_UPLOAD_TIMEOUT_SECONDS),
+            op_name="MinerU上传PDF文件",
+        )
         if upload_response.status_code != 200:
             logger.error(f'上传文件失败,返回状态码为{upload_response.status_code}')
             raise RuntimeError(f'上传文件失败,返回状态码为{upload_response.status_code}')
@@ -89,17 +127,28 @@ def upload_pdf_and_poll(pdf_path_obj) -> str:
 
     # 使用batch_id 轮询获取解析结果,提取zip_url
     url = f"{infra_config.mineru_config.base_url}/extract-results/batch/{batch_id}"
-    interval_time = MINERU_POLL_INTERVAL_SECONDS  # -> 3s  自己尝试
+    interval_time = MINERU_POLL_INTERVAL_SECONDS
     timeout_time = MINERU_POLL_TIMEOUT_SECONDS
     start_time = time.time()
+    consecutive_errors = 0
 
     while True:
         # 3.1 有没有超出等待时间
         if time.time() - start_time > timeout_time:
             logger.error(f'轮询获取解析结果超时,提前终止')
             raise TimeoutError(f'轮询获取解析结果超时,提前终止')
-        # 3.2 判断 申请状态请求
-        poll_response = requests.get(url=url, headers=headers)
+        # 3.2 判断 申请状态请求（带超时与瞬态网络错误容忍）
+        try:
+            poll_response = requests.get(url=url, headers=headers, timeout=MINERU_REQUEST_TIMEOUT_SECONDS)
+            consecutive_errors = 0
+        except requests.RequestException as e:
+            consecutive_errors += 1
+            if consecutive_errors > MINERU_MAX_RETRIES:
+                logger.error(f"轮询获取解析结果连续网络异常({consecutive_errors}次),提前终止: {e}")
+                raise RuntimeError(f"轮询获取解析结果连续网络异常: {e}") from e
+            logger.warning(f"轮询获取解析结果网络抖动({consecutive_errors}/{MINERU_MAX_RETRIES}): {e}")
+            time.sleep(interval_time)
+            continue
         # 3.3 判断 网络状态码
         if poll_response.status_code != 200:
             if 500 <= poll_response.status_code < 600:
@@ -116,10 +165,17 @@ def upload_pdf_and_poll(pdf_path_obj) -> str:
             logger.error(f"轮询获取解析结果,业务状态错误:{poll_code}")
             raise RuntimeError(f"轮询获取解析结果,业务状态错误:{poll_code}")
 
-        poll_result_dict = poll_response_dict.get('data').get('extract_result')[0]
+        extract_results = (poll_response_dict.get('data') or {}).get('extract_result') or []
+        if not extract_results or not isinstance(extract_results[0], dict):
+            logger.error("轮询获取解析结果响应体中extract_result为空或格式异常")
+            raise RuntimeError("轮询获取解析结果响应体中extract_result为空或格式异常")
+        poll_result_dict = extract_results[0]
         poll_state = poll_result_dict.get('state')
         if poll_state == 'done':
             zip_url = poll_result_dict.get('full_zip_url')
+            if not zip_url:
+                logger.error("MinerU返回解析完成,但full_zip_url为空")
+                raise RuntimeError("MinerU返回解析完成,但full_zip_url为空")
             logger.info(f'成功获取pdf解析后的zip文件url地址:{zip_url}')
             return zip_url
         elif poll_state == 'failed':
@@ -127,14 +183,17 @@ def upload_pdf_and_poll(pdf_path_obj) -> str:
             raise RuntimeError(f'向minerU获取文件解析结果,解析失败,提前终止')
         else:
             logger.info(f'向minerU获取文件解析结果,解析状态:{poll_state},正在解析中')
-            time.sleep(3)
+            time.sleep(interval_time)
             continue
 
 
 @step_log("download_zip_and_extract_md")
 def download_zip_and_extract_md(zip_url: str, local_dir_obj: Path, file_name: str) -> Path:
-    # 下载zip
-    response = requests.get(url=zip_url, timeout=MINERU_DOWNLOAD_TIMEOUT_SECONDS)
+    # 下载zip（带超时与瞬态重试）
+    response = _request_with_retry(
+        lambda: requests.get(url=zip_url, timeout=MINERU_DOWNLOAD_TIMEOUT_SECONDS),
+        op_name="MinerU下载解析结果ZIP",
+    )
 
     # 判断网络状态码
     if response.status_code != 200:

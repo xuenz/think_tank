@@ -588,28 +588,33 @@
       return document.getElementById(id);
     }
 
-    function renderProgress(botMsgEl, doneList, runningList, status){
+    function renderProgress(botMsgEl, doneList, runningList, status, failedList){
       const details = botMsgEl.querySelector('details.progress');
       const summary = details.querySelector('summary');
       const ul = details.querySelector('ul');
       const done = Array.isArray(doneList) ? doneList : [];
       const running = Array.isArray(runningList) ? runningList : [];
+      const failed = Array.isArray(failedList) ? failedList : [];
       const totalDone = done.length;
       const totalRun = running.length;
+      const totalFail = failed.length;
 
       const statusMap = {
         'processing': '处理中',
         'completed': '已完成',
+        'degraded': '已完成（部分降级）',
         'failed': '失败',
         'pending': '等待中',
       };
       const displayStatus = statusMap[status] || status || 'unknown';
 
-      summary.textContent = `阶段进度（已完成${totalDone}，进行中${totalRun}，状态：${displayStatus}）`;
+      const failPart = totalFail > 0 ? `，失败${totalFail}` : '';
+      summary.textContent = `阶段进度（已完成${totalDone}，进行中${totalRun}${failPart}，状态：${displayStatus}）`;
 
       const lines = [
         ...done.map(x => `✅ ${x}`),
-        ...running.map(x => `⏳ ${x}`)
+        ...running.map(x => `⏳ ${x}`),
+        ...failed.map(x => `❌ ${x}`)
       ];
       ul.innerHTML = '';
       if(lines.length === 0){
@@ -697,35 +702,15 @@
         })
       });
       if(!res.ok){
-        const msg = await res.text();
-        throw new Error(msg || '请求失败');
+        const raw = await res.text();
+        let msg = raw || '请求失败';
+        try{
+          const parsed = JSON.parse(raw);
+          if(parsed && typeof parsed.detail === 'string') msg = parsed.detail;
+        }catch(_){}
+        throw new Error(msg);
       }
       return await res.json();
-    }
-
-    async function poll(taskId, botMsgEl){
-      const typing = botMsgEl.querySelector('.typing');
-      const interval = setInterval(async () => {
-        try{
-          const res = await fetch(`${API_BASE}/status/${taskId}`);
-          const data = await res.json();
-          renderProgress(botMsgEl, data.done_list, data.running_list, data.status);
-
-          if(data.status === 'completed'){
-            if(typing) typing.remove();
-            finalizeBotAnswer(botMsgEl, data.answer, data.error, data.image_urls || []);
-            clearInterval(interval);
-            sendBtn.disabled = false;
-          }else if(data.status === 'failed'){
-            if(typing) typing.remove();
-            finalizeBotAnswer(botMsgEl, data.answer, data.error || 'failed', data.image_urls || []);
-            clearInterval(interval);
-            sendBtn.disabled = false;
-          }
-        }catch(e){
-          // 轮询错误不立刻终止，让用户稍后重试
-        }
-      }, 1200);
     }
 
     async function onSend(){
@@ -748,8 +733,8 @@
 
         if (!isStream) {
           // 非流式：直接拿到结果
-          // data: { session_id, answer, done_list, error, message }
-          renderProgress(botMsgEl, data.done_list || [], [], 'completed');
+          // data: { session_id, answer, done_list, failed_list, status, degraded, degraded_sources, error, message }
+          renderProgress(botMsgEl, data.done_list || [], [], data.status || 'completed', data.failed_list || []);
           finalizeBotAnswer(botMsgEl, data.answer, data.error, data.image_urls || []);
           sendBtn.disabled = false;
           return;
@@ -773,9 +758,9 @@
         es.addEventListener('progress', (e) => {
           try{
             const d = JSON.parse(e.data || '{}');
-            renderProgress(botMsgEl, d.done_list, d.running_list, d.status);
-            // 当进度状态已完成时，提前结束“...”等待态
-            if(d && d.status === 'completed'){
+            renderProgress(botMsgEl, d.done_list, d.running_list, d.status, d.failed_list);
+            // 当进度状态已结束时，提前结束“...”等待态
+            if(d && (d.status === 'completed' || d.status === 'degraded' || d.status === 'failed')){
               const typing = botMsgEl.querySelector('.typing');
               if(typing) typing.remove();
               // 防止后端未发送 final 导致按钮一直禁用

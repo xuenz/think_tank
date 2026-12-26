@@ -45,6 +45,8 @@ def chunks_retrival(rewritten_query: str, item_names: list[str]) -> list[dict[st
         output_fields=["chunk_id", "file_title", "parent_title", "title", "part", "item_name", "content"]
     )
 
+    if chunks_retrival_result is None:
+        raise RuntimeError("Milvus混合搜索执行失败(返回None)")
     if chunks_retrival_result:
         logger.info(f"问题:{rewritten_query},在向量数据库中检索到了{len(chunks_retrival_result[0])}条相关的chunk,chunk分别为:{chunks_retrival_result[0]}")
         return chunks_retrival_result[0]
@@ -74,7 +76,12 @@ def search_by_embedding(state: QueryGraphState) -> QueryGraphState:
     4. 回写 embedding_chunks
     """
     rewritten_query, item_names = get_data_and_validate(state)
-    chunks_retrival_result = chunks_retrival(rewritten_query, item_names)
-    milvus_chunks = process_retrival_result(chunks_retrival_result)
-    state["embedding_chunks"] = milvus_chunks
+    try:
+        chunks_retrival_result = chunks_retrival(rewritten_query, item_names)
+        milvus_chunks = process_retrival_result(chunks_retrival_result)
+        state["embedding_chunks"] = milvus_chunks
+    except Exception as e:
+        logger.warning(f"向量检索失败,降级为空列表继续后续流程: {e}")
+        state["embedding_chunks"] = []
+        state["recall_errors"] = {"node_search_embedding": f"{type(e).__name__}: {e}"}
     return state

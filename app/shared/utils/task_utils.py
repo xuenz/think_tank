@@ -1,25 +1,33 @@
 """
 工具模块，负责提供 task 相关的辅助能力。
 """
+import time
 from typing import Dict, List
 from .sse_utils import push_to_session
 
 # ---------------------------
-# 内存态任务追踪（单进程）
+# 内存态任务追踪（单进程，含 TTL 惰性过期清理）
 # ---------------------------
+TASK_TTL_SECONDS = 3600
+
 # key: task_id
 # value: 节点名列表（原始英文/节点ID）
 _tasks_running_list: Dict[str, List[str]] = {}
 _tasks_done_list: Dict[str, List[str]] = {}
+_tasks_failed_list: Dict[str, List[str]] = {}
 
 # key: task_id
-# value: status 字符串（如 pending/processing/completed/failed）
+# value: status 字符串（如 pending/processing/completed/degraded/failed）
 _tasks_status: Dict[str, str] = {}
+
+# key: task_id, value: 最近更新时间戳
+_tasks_updated_at: Dict[str, float] = {}
 
 
 TASK_STATUS_PENDING = "pending"
 TASK_STATUS_PROCESSING = "processing"
 TASK_STATUS_COMPLETED = "completed"
+TASK_STATUS_DEGRADED = "degraded"
 TASK_STATUS_FAILED = "failed"
 
 # 节点名 -> 中文名映射（用于前端展示）
@@ -50,18 +58,39 @@ _NODE_NAME_TO_CN: Dict[str, str] = {
 }
 
 
+def _cleanup_expired_tasks(now: float | None = None) -> None:
+    """惰性清理超过 TTL 未更新的任务记录，避免内存只增不减。"""
+    current = time.time() if now is None else now
+    cutoff = current - TASK_TTL_SECONDS
+    expired_ids = [tid for tid, ts in _tasks_updated_at.items() if ts < cutoff]
+    for tid in expired_ids:
+        clear_task(tid)
+
+
 def _ensure_task(task_id: str) -> None:
     """确保 task_id 对应的数据结构已初始化。"""
+    now = time.time()
+    is_new = task_id not in _tasks_updated_at
+    if is_new:
+        _cleanup_expired_tasks(now)
     if task_id not in _tasks_running_list:
         _tasks_running_list[task_id] = []
     if task_id not in _tasks_done_list:
         _tasks_done_list[task_id] = []
+    if task_id not in _tasks_failed_list:
+        _tasks_failed_list[task_id] = []
+    _tasks_updated_at[task_id] = now
 
 
 
 def _to_cn(node_name: str) -> str:
     """将节点名转换为中文展示名；若无映射则返回原名。"""
     return _NODE_NAME_TO_CN.get(node_name, node_name)
+
+
+def to_cn_names(node_names: List[str]) -> List[str]:
+    """批量将节点名转换为中文展示名。"""
+    return [_to_cn(n) for n in node_names]
 
 
 def add_running_task(task_id: str, node_name: str, is_stream: bool = False) -> None:
@@ -107,6 +136,24 @@ def add_done_task(task_id: str, node_name: str, is_stream: bool = False) -> None
         task_push_queue(task_id)
 
 
+def add_failed_task(task_id: str, node_name: str, is_stream: bool = False) -> None:
+    """
+    添加“失败/异常降级”的节点任务。
+    会先从 running 中移除同名节点，再写入 failed 列表（避免与 done 混淆）。
+    """
+    _ensure_task(task_id)
+
+    running = _tasks_running_list[task_id]
+    _tasks_running_list[task_id] = [n for n in running if n != node_name]
+
+    failed = _tasks_failed_list[task_id]
+    if node_name not in failed:
+        failed.append(node_name)
+
+    if is_stream:
+        task_push_queue(task_id)
+
+
 def get_task_status(task_id: str) -> str:
     """
     获取当前任务状态。
@@ -141,6 +188,15 @@ def get_running_task_list(task_id: str) -> List[str]:
     return [_to_cn(n) for n in running]
 
 
+def get_failed_task_list(task_id: str) -> List[str]:
+    """
+    获取失败/异常降级节点列表（中文展示）。
+    """
+    _ensure_task(task_id)
+    failed = _tasks_failed_list.get(task_id, [])
+    return [_to_cn(n) for n in failed]
+
+
 def update_task_status(task_id: str, status_name: str, push_queue: bool = False) -> None:
     """
     更新任务状态。
@@ -149,16 +205,21 @@ def update_task_status(task_id: str, status_name: str, push_queue: bool = False)
     - task_id: 任务ID
     - status_name: 状态名称（字符串）
     """
+    now = time.time()
+    if task_id not in _tasks_updated_at:
+        _cleanup_expired_tasks(now)
     _tasks_status[task_id] = status_name
+    _tasks_updated_at[task_id] = now
     if push_queue:
         task_push_queue(task_id)
 
 
 def task_push_queue(task_id: str):
     push_to_session(task_id, "progress", {
-        "status": get_task_status(task_id),  # processing completed failed
+        "status": get_task_status(task_id),  # processing completed degraded failed
         "done_list": get_done_task_list(task_id),
         "running_list": get_running_task_list(task_id),
+        "failed_list": get_failed_task_list(task_id),
     })
 
 
@@ -166,4 +227,6 @@ def task_push_queue(task_id: str):
 def clear_task(task_id: str):
     _tasks_running_list.pop(task_id, None)
     _tasks_done_list.pop(task_id, None)
+    _tasks_failed_list.pop(task_id, None)
     _tasks_status.pop(task_id, None)
+    _tasks_updated_at.pop(task_id, None)

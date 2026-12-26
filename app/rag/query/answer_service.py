@@ -3,7 +3,7 @@ from langchain_core.output_parsers import StrOutputParser
 import re
 from app.infra.model.model_providers import model_providers
 from app.process.query.agent.state import QueryGraphState
-from app.rag.query.config import SUPPORTED_IMAGE_EXTENSIONS, QUERY_HISTORY_LIMIT
+from app.rag.query.config import QUERY_HISTORY_LIMIT, RECALL_NODE_KEYS, SUPPORTED_IMAGE_EXTENSIONS
 from app.shared.clients import save_chat_message, get_recent_messages
 from app.shared.runtime.load_prompt import load_prompt
 from app.shared.utils.task_utils import add_done_task, add_running_task, push_to_session
@@ -14,10 +14,69 @@ from app.shared.runtime.logger import logger, step_log
 @step_log("has_answer_in_state")
 def has_answer_in_state(state: QueryGraphState) -> bool:
     answer = state.get("answer")
+    item_names = state.get("item_names") or []
+    candidate_items = state.get("candidate_items") or []
+    reranked_docs = state.get("reranked_docs") or []
+    recall_sources = [
+        name
+        for name, key in (
+            ("向量检索", "embedding_chunks"),
+            ("HyDE检索", "hyde_embedding_chunks"),
+            ("联网搜索", "web_search_docs"),
+        )
+        if state.get(key)
+    ]
+
     if answer:
-        logger.info(f"没有明确的item_names,state包含answer内容:{answer}")
+        if not item_names:
+            # 情形1：没有明确的 item_names，条件边直接跳过三路检索进入本节点
+            if candidate_items:
+                logger.info(
+                    f"[情形1a] 没有明确的item_names(待确认候选:{candidate_items}),已跳过三路检索,直接输出反问确认:{answer}"
+                )
+            else:
+                logger.info(
+                    f"[情形1b] 没有明确的item_names(无候选主体),已跳过三路检索,直接输出提示:{answer}"
+                )
+        elif not recall_sources and not reranked_docs:
+            # 情形3：有明确的 item_names，且三路检索全部为空，按 recall_errors 细分
+            recall_errors = state.get("recall_errors") or {}
+            if all(k in recall_errors for k in RECALL_NODE_KEYS):
+                logger.error(
+                    f"[情形3c] 有明确的item_names({item_names}),三路检索全部异常({list(recall_errors.keys())}),跳过模型生成与历史落库:{answer}"
+                )
+            elif recall_errors:
+                logger.warning(
+                    f"[情形3b] 有明确的item_names({item_names}),部分检索异常({list(recall_errors.keys())})且其余来源无命中,跳过模型生成并输出提示:{answer}"
+                )
+            else:
+                logger.info(
+                    f"[情形3a] 有明确的item_names({item_names}),三路检索均健康但0命中,跳过模型生成并输出拒答:{answer}"
+                )
+        else:
+            # 防御分支：有明确的 item_names 且存在召回结果，但 state 已预置 answer
+            logger.warning(
+                f"[异常分支] 有明确的item_names({item_names})且存在召回结果(命中:{recall_sources},reranked_docs={len(reranked_docs)}),但state已包含前置answer,直接输出:{answer}"
+            )
         return True
-    logger.info(f"有明确的item_names,正常调用模型和识别图片地址")
+
+    if item_names:
+        if recall_sources:
+            logger.info(
+                f"[情形2] 有明确的item_names({item_names}),三路检索至少一路非空(命中:{recall_sources}),正常调用模型生成答案并识别图片地址"
+            )
+        elif reranked_docs:
+            logger.info(
+                f"[情形2] 有明确的item_names({item_names}),已携带reranked_docs({len(reranked_docs)}条),正常调用模型生成答案并识别图片地址"
+            )
+        else:
+            logger.warning(
+                f"[异常分支] 有明确的item_names({item_names}),未检测到前置answer但三路检索与reranked_docs均为空,继续交由下游校验处理"
+            )
+    else:
+        logger.warning(
+            "[异常分支] 没有明确的item_names且state未包含前置answer,继续交由下游校验处理"
+        )
     return False
 
 
@@ -130,6 +189,13 @@ def generate_answer(state: QueryGraphState) -> QueryGraphState:
     """
     ""
     has_answer: bool = has_answer_in_state(state)
+    recall_errors = state.get("recall_errors") or {}
+    all_recall_failed = (
+        has_answer
+        and bool(state.get("item_names"))
+        and not (state.get("reranked_docs") or [])
+        and all(k in recall_errors for k in RECALL_NODE_KEYS)
+    )
     if not has_answer:
         is_stream, session_id, query_item_names, rewritten_query, reranked_docs = get_data_and_validate(state)
         prompt = create_model_prompt(reranked_docs, session_id, query_item_names, rewritten_query)
@@ -137,6 +203,9 @@ def generate_answer(state: QueryGraphState) -> QueryGraphState:
         image_urls = extract_image_urls_in_docs(reranked_docs)
         state["answer"] = answer
         state['image_urls'] = image_urls
+    if all_recall_failed:
+        logger.warning("[情形3c] 全链路召回故障,跳过写入MongoDB历史记录")
+        return state
     save_chat_message(
         session_id=state.get("session_id"),
         role="assistant",

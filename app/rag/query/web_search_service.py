@@ -55,21 +55,32 @@ def search_by_web(state: QueryGraphState) -> QueryGraphState:
     4. 回写 web_search_docs
     """
     rewritten_query = get_data_and_validate(state)
-    result = asyncio.run(web_search_mcp(rewritten_query))
-    result_json = result.content[0].text
-    result_dict = json.loads(result_json)
-    web_search_docs_mcp = result_dict.get("pages",[])
-    web_search_docs = [
-        {
-            "content":item.get("snippet",""),
-            "title":item.get("title",""),
-            "url":item.get("url",""),
-            "type":"web"
-        }
-        for item in web_search_docs_mcp
-    ]
-    state['web_search_docs'] = web_search_docs
-    logger.info(f"基于{rewritten_query}的问题,进行联网搜索,获取的答案为:{web_search_docs}")
+    try:
+        result = asyncio.run(web_search_mcp(rewritten_query))
+        content_list = getattr(result, "content", None) or []
+        if not content_list:
+            logger.warning(f"联网搜索MCP返回空内容,降级为空列表: query={rewritten_query}")
+            state["web_search_docs"] = []
+            state["recall_errors"] = {"node_web_search_mcp": "EmptyResponse: 联网搜索MCP返回空内容"}
+            return state
+        result_json = content_list[0].text
+        result_dict = json.loads(result_json)
+        web_search_docs_mcp = result_dict.get("pages", []) or []
+        web_search_docs = [
+            {
+                "content": item.get("snippet", ""),
+                "title": item.get("title", ""),
+                "url": item.get("url", ""),
+                "type": "web"
+            }
+            for item in web_search_docs_mcp
+        ]
+        state["web_search_docs"] = web_search_docs
+        logger.info(f"基于{rewritten_query}的问题,进行联网搜索,获取的答案为:{web_search_docs}")
+    except Exception as e:
+        logger.warning(f"联网搜索MCP调用或解析失败,降级为空列表继续后续流程: {e}")
+        state["web_search_docs"] = []
+        state["recall_errors"] = {"node_web_search_mcp": f"{type(e).__name__}: {e}"}
 
     return state
 

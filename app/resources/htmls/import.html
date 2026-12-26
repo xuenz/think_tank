@@ -207,7 +207,7 @@
         const html = `
             <div class="file-item" id="${id}">
                 <div class="file-info">
-                    <span class="file-name">${file.name}</span>
+                    <span class="file-name"></span>
                     <span class="file-size">${(file.size / 1024).toFixed(2)} KB</span>
                     <div class="progress-bar-container">
                         <div class="progress-bar"></div>
@@ -222,6 +222,7 @@
         `;
         fileList.insertAdjacentHTML('afterbegin', html);
         const itemEl = document.getElementById(id);
+        itemEl.querySelector('.file-name').textContent = file.name;
         const statusBadge = itemEl.querySelector('.status-badge');
         const progressBar = itemEl.querySelector('.progress-bar');
         const progressContainer = itemEl.querySelector('.progress-bar-container');

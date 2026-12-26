@@ -13,8 +13,9 @@ from mimetypes import guess_type
 from app.shared.utils.sse_utils import sse_generator, create_sse_queue, push_to_session, SSEEvent
 from datetime import datetime
 from app.process.query.agent.main_graph import query_graph
-from app.shared.utils.task_utils import get_done_task_list, update_task_status, TASK_STATUS_PROCESSING, \
-    TASK_STATUS_COMPLETED, TASK_STATUS_FAILED, clear_task
+from app.rag.query.config import ALL_RECALL_FAILED_ANSWER, RECALL_NODE_KEYS
+from app.shared.utils.task_utils import get_done_task_list, get_failed_task_list, to_cn_names, update_task_status, \
+    TASK_STATUS_PROCESSING, TASK_STATUS_COMPLETED, TASK_STATUS_DEGRADED, TASK_STATUS_FAILED, clear_task
 from app.shared.clients.mongo_history_utils import get_recent_messages,clear_history
 app = FastAPI()
 
@@ -59,27 +60,70 @@ def invoke_query_graph(original_query:str,session_id:str,is_stream:bool)-> dict[
         )
         logger.info(f"开始调用图流程,传入参数为:\n {json.dumps(state,indent=4,ensure_ascii=False)}")
         result = query_graph.invoke(state)
-        update_task_status(session_id,TASK_STATUS_COMPLETED,is_stream)
+        recall_errors = result.get("recall_errors") or {}
+        failed_keys = [k for k in RECALL_NODE_KEYS if k in recall_errors]
+        degraded_sources = to_cn_names(list(recall_errors.keys()))
+        failed_list = get_failed_task_list(session_id)
+        all_failed = len(failed_keys) == len(RECALL_NODE_KEYS)
+
+        if all_failed:
+            error_message = result.get("answer") or ALL_RECALL_FAILED_ANSWER
+            logger.error(f"查询全链路召回故障, session_id={session_id}, recall_errors={recall_errors}")
+            update_task_status(session_id, TASK_STATUS_FAILED, is_stream)
+            if is_stream:
+                push_to_session(
+                    session_id,
+                    SSEEvent.ERROR,
+                    {
+                        "error": error_message,
+                        "status": TASK_STATUS_FAILED,
+                        "degraded_sources": degraded_sources,
+                        "failed_list": failed_list,
+                    }
+                )
+            return {
+                **result,
+                "status": TASK_STATUS_FAILED,
+                "status_code": 503,
+                "error": error_message,
+                "degraded": True,
+                "degraded_sources": degraded_sources,
+                "failed_list": failed_list,
+            }
+
+        final_status = TASK_STATUS_DEGRADED if recall_errors else TASK_STATUS_COMPLETED
+        if recall_errors:
+            logger.warning(f"查询部分降级完成, session_id={session_id}, recall_errors={recall_errors}")
+        update_task_status(session_id, final_status, is_stream)
         if is_stream:
             push_to_session(
                 session_id,
                 SSEEvent.FINAL,
                 {
                     "answer": result.get("answer"),
-                    "status": TASK_STATUS_COMPLETED,
-                    "image_urls": result.get("image_urls",[])
+                    "status": final_status,
+                    "image_urls": result.get("image_urls") or [],
+                    "degraded": bool(recall_errors),
+                    "degraded_sources": degraded_sources,
+                    "failed_list": failed_list,
                 }
             )
-        logger.info(f"调用图完成,结果状态为:\n {json.dumps(result,indent=4,ensure_ascii=False)}")
+        logger.info(f"调用图完成,状态={final_status},结果状态为:\n {json.dumps(result,indent=4,ensure_ascii=False)}")
 
-        return result
+        return {
+            **result,
+            "status": final_status,
+            "degraded": bool(recall_errors),
+            "degraded_sources": degraded_sources,
+            "failed_list": failed_list,
+        }
     except Exception as e:
         logger.exception(f"查询图执行过程中出现错误:{e}")
         update_task_status(session_id,TASK_STATUS_FAILED,is_stream)
         error_message = f"查询图执行过程中出现错误:{e}"
         if is_stream:
             push_to_session(session_id,SSEEvent.ERROR,{"error": error_message})
-        return {"answer": "", "image_urls": [], "error": error_message}
+        return {"answer": "", "image_urls": [], "error": error_message, "status_code": 500}
     finally:
         if is_stream:
             push_to_session(session_id, SSEEvent.CLOSE, {})
@@ -106,13 +150,17 @@ def initial_query(request:QueryRequestSchema,tasks:BackgroundTasks):
 
     result = invoke_query_graph(query,session_id,is_stream)
     if result.get("error"):
-        raise HTTPException(status_code=500, detail=result["error"])
+        raise HTTPException(status_code=result.get("status_code", 500), detail=result["error"])
     return SyncQueryResponseSchema(
         message=f"{query}问题查询成功!",
         session_id=session_id,
         answer=result.get("answer",""),
         done_list=get_done_task_list(session_id),
-        image_urls=result.get("image_urls") or []
+        image_urls=result.get("image_urls") or [],
+        status=result.get("status", TASK_STATUS_COMPLETED),
+        degraded=result.get("degraded", False),
+        degraded_sources=result.get("degraded_sources") or [],
+        failed_list=result.get("failed_list") or [],
     )
 # 查询聊天记录
 @app.get("/history/{session_id}")
@@ -127,9 +175,9 @@ def search_history(session_id:str,limit:int=10):
                 session_id = session_id,
                 role=message.get("role"),
                 text=message.get("text"),
-                rewritten_query=message.get("rewritten_query"),
-                item_names=message.get("item_names"),
-                image_urls=message.get("image_urls"),
+                rewritten_query=message.get("rewritten_query") or "",
+                item_names=message.get("item_names") or [],
+                image_urls=message.get("image_urls") or [],
                 ts = message.get("ts")
             ) for message in history_messages
         ]

@@ -10,6 +10,11 @@ MINERU_POLL_INTERVAL_SECONDS = 3
 # mineru 文件下载超时时间
 MINERU_DOWNLOAD_TIMEOUT_SECONDS = 30
 
+# mineru 普通API请求 / 文件上传超时时间与瞬态重试次数
+MINERU_REQUEST_TIMEOUT_SECONDS = 30
+MINERU_UPLOAD_TIMEOUT_SECONDS = 120
+MINERU_MAX_RETRIES = 2
+
 # 图片的后缀名
 SUPPORTED_IMAGE_EXTENSIONS ={".jpg", ".jpeg", ".png",".gif", ".bmp", ".webp"}
 

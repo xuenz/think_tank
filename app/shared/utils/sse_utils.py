@@ -4,6 +4,7 @@
 import json
 import queue
 import asyncio
+import time
 from typing import Dict, Any, Optional, AsyncGenerator
 from fastapi import Request
 
@@ -17,9 +18,22 @@ class SSEEvent:
     CLOSE = "__close__"     # 关闭连接信号
 
 
+SSE_QUEUE_TTL_SECONDS = 3600
+
 # 全局 SSE 会话队列存储
 # Key: session_id, Value: queue.Queue
 _session_stream: Dict[str, queue.Queue] = {}
+_session_stream_created_at: Dict[str, float] = {}
+
+
+def _cleanup_expired_queues(now: float | None = None) -> None:
+    """惰性清理超过 TTL 仍未被消费回收的孤儿 SSE 队列。"""
+    current = time.time() if now is None else now
+    cutoff = current - SSE_QUEUE_TTL_SECONDS
+    expired_sessions = [sid for sid, ts in _session_stream_created_at.items() if ts < cutoff]
+    for sid in expired_sessions:
+        _session_stream.pop(sid, None)
+        _session_stream_created_at.pop(sid, None)
 
 def get_sse_queue(session_id: str) -> Optional["queue.Queue"]:
     """获取指定 session 的队列"""
@@ -27,15 +41,19 @@ def get_sse_queue(session_id: str) -> Optional["queue.Queue"]:
 
 def create_sse_queue(session_id: str) -> "queue.Queue":
     """创建并注册一个新的 SSE 队列"""
+    now = time.time()
+    _cleanup_expired_queues(now)
     print(f"[SSE] Creating queue for session: {session_id}")
     q = queue.Queue()
     _session_stream[session_id] = q
+    _session_stream_created_at[session_id] = now
     return q
 
 def remove_sse_queue(session_id: str):
     """移除指定 session 的队列"""
     print(f"[SSE] Removing queue for session: {session_id}")
     _session_stream.pop(session_id, None)
+    _session_stream_created_at.pop(session_id, None)
 
 def _sse_pack(event: str, data: Dict[str, Any]) -> str:
     """打包 SSE 消息格式"""

@@ -1,5 +1,11 @@
 import copy
-from typing import TypedDict
+from typing import Annotated, TypedDict
+
+
+def merge_dicts(left: dict[str, str], right: dict[str, str]) -> dict[str, str]:
+    merged = dict(left or {})
+    merged.update(right or {})
+    return merged
 
 
 class QueryGraphState(TypedDict):
@@ -22,6 +28,7 @@ class QueryGraphState(TypedDict):
     history:list  # 历史对话记录
     is_stream:bool
     image_urls:list[str]
+    recall_errors:Annotated[dict[str,str], merge_dicts]
 
 query_graph_default_state: QueryGraphState = {
     "session_id":"",
@@ -41,7 +48,8 @@ query_graph_default_state: QueryGraphState = {
     "rewritten_query":"",
     "history":[],
     "is_stream":False,
-    "image_urls":[]
+    "image_urls":[],
+    "recall_errors":{}
 }
 
 

@@ -52,6 +52,8 @@ def chunks_retrival(rewritten_query: str, model_answer:str,item_names: list[str]
         output_fields=["chunk_id", "file_title", "parent_title", "title", "part", "item_name", "content"]
     )
 
+    if chunks_retrival_result is None:
+        raise RuntimeError("Milvus混合搜索执行失败(返回None)")
     if chunks_retrival_result:
         logger.info(f"hyde问题:{"问题:\n"+rewritten_query+"回答:\n"+model_answer},在向量数据库中检索到了{len(chunks_retrival_result[0])}条相关的chunk,chunk分别为:{chunks_retrival_result[0]}")
         return chunks_retrival_result[0]
@@ -80,8 +82,13 @@ def search_by_hyde(state: QueryGraphState) -> QueryGraphState:
     4. 回写 hyde_embedding_chunks
     """
     rewritten_query, item_names = get_data_and_validate(state)
-    model_answer = hyde_answer_generate(rewritten_query)
-    chunks_retrival_result = chunks_retrival(rewritten_query,model_answer,item_names)
-    hyde_chunks = process_retrival_result(chunks_retrival_result)
-    state["hyde_embedding_chunks"] = hyde_chunks
+    try:
+        model_answer = hyde_answer_generate(rewritten_query)
+        chunks_retrival_result = chunks_retrival(rewritten_query, model_answer, item_names)
+        hyde_chunks = process_retrival_result(chunks_retrival_result)
+        state["hyde_embedding_chunks"] = hyde_chunks
+    except Exception as e:
+        logger.warning(f"HyDE检索失败,降级为空列表继续后续流程: {e}")
+        state["hyde_embedding_chunks"] = []
+        state["recall_errors"] = {"node_search_embedding_hyde": f"{type(e).__name__}: {e}"}
     return state

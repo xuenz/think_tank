@@ -31,3 +31,15 @@ RERANK_SUMMARY_CHAR_RATIO: float = 1.3
 RERANK_MIN_SUMMARY_CHARS: int = 50
 
 SUPPORTED_IMAGE_EXTENSIONS =(".jpg", ".jpeg", ".png",".gif", ".bmp", ".webp")
+
+# 三路并行召回节点键名（与 main_graph.py 及 task_utils._NODE_NAME_TO_CN 保持一致）
+RECALL_NODE_KEYS = (
+    "node_search_embedding",
+    "node_search_embedding_hyde",
+    "node_web_search_mcp",
+)
+
+# 召回为空 / 部分异常 / 全链路故障的统一兜底文案
+NO_RESULT_FALLBACK_ANSWER = "抱歉，暂未在本地知识库或联网搜索中检索到与您问题相关的有效资料，请换个问法或稍后重试。"
+PARTIAL_FAILURE_NO_RESULT_ANSWER = "抱歉，部分检索服务暂时异常，且其余来源未找到与您问题相关的有效资料，请稍后重试。"
+ALL_RECALL_FAILED_ANSWER = "抱歉，当前检索服务暂时不可用，请稍后重试。"

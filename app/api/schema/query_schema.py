@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 class QueryRequestSchema(BaseModel):
     query:str
@@ -16,6 +16,10 @@ class SyncQueryResponseSchema(BaseModel):
     answer:str
     done_list:list[str]
     image_urls:list[str]
+    status: str = "completed"
+    degraded: bool = False
+    degraded_sources: list[str] = Field(default_factory=list)
+    failed_list: list[str] = Field(default_factory=list)
 
 class ClearHistoryResponseSchema(BaseModel):
     message:str
